@@ -2,7 +2,9 @@
 //! core (`core/`) and UUOB's SDK. The connect screen is UUOB's kit
 //! (`uuob/kit/linux`), the same in every app.
 
-use std::collections::HashMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
 use std::path::PathBuf;
 
 use photos_core as core;
@@ -57,6 +59,15 @@ pub enum Msg {
     Info(Option<Value>),
     /// A short note at the bottom ("Saved", "Copied").
     Note(String),
+    /// A click on a photo in the grid (with Ctrl, with Shift).
+    Click(Value, bool, bool),
+    SelectAll,
+    Unselect,
+    /// The picked photos: saved into a folder, or deleted.
+    DownloadPicked,
+    DeletePicked,
+    /// The viewer's zoom: by this factor (0: the whole photo again).
+    Zoom(f64),
 }
 
 #[derive(Debug)]
@@ -86,6 +97,31 @@ pub struct Photos {
     made: HashMap<String, String>,
     purged: bool,
     width: i32,
+    /// The photos picked in the grid (Ctrl-click, Shift-click), by `key_of`.
+    selected: BTreeSet<String>,
+    anchor: Option<String>,
+}
+
+fn key_of(p: &Value) -> String {
+    format!("{}/{}", s(p, "container"), s(p, "id"))
+}
+
+/// How big the viewer's photo is drawn (1: it fits the window), keeping the
+/// point in the middle where it was.
+fn apply_zoom(scroller: &gtk::ScrolledWindow, picture: &gtk::Picture, from: f64, to: f64) {
+    let (w, h) = (scroller.width() as f64, scroller.height() as f64);
+    if to <= 1.0 {
+        picture.set_size_request(-1, -1);
+    } else {
+        picture.set_size_request((w * to) as i32, (h * to) as i32);
+    }
+    let (ha, va) = (scroller.hadjustment(), scroller.vadjustment());
+    let (hc, vc) = (ha.value() + ha.page_size() / 2.0, va.value() + va.page_size() / 2.0);
+    let k = to / from.max(1.0);
+    glib::idle_add_local_once(move || {
+        ha.set_value(hc * k - ha.page_size() / 2.0);
+        va.set_value(vc * k - va.page_size() / 2.0);
+    });
 }
 
 pub struct Widgets {
@@ -102,6 +138,12 @@ pub struct Widgets {
     pages: gtk::Stack,
     viewer: Viewer,
     toasts: adw::ToastOverlay,
+    /// Each photo's cell in the grid, to mark it picked without drawing the grid again.
+    cells: Rc<RefCell<HashMap<String, gtk::Widget>>>,
+    /// While photos are picked: how many, Download, Delete, ✕.
+    picked_bar: gtk::Box,
+    picked_count: gtk::Label,
+    picked_actions: gtk::Box,
 }
 
 /// The full-size view of one photo or video.
@@ -118,6 +160,9 @@ pub struct Viewer {
     next: gtk::Button,
     save: gtk::Button,
     copy: gtk::Button,
+    /// The original, zoomable: its scroller and how far it is zoomed.
+    scroller: gtk::ScrolledWindow,
+    zoom: Rc<Cell<f64>>,
 }
 
 fn texture_of(thumb: &str) -> Option<gdk::Texture> {
@@ -219,16 +264,44 @@ impl Photos {
         if groups.is_empty() {
             w.groups.append(&self.intro(sender));
         }
+        w.cells.borrow_mut().clear();
         for group in groups {
             w.groups.append(&gtk::Label::builder().label(s(&group, "label").to_uppercase()).xalign(0.0).css_classes(["section-label", "month"]).build());
             let (gap, per) = if self.narrow() { (3, 3) } else { (4, 30) };
             let flow = gtk::FlowBox::builder().homogeneous(true).halign(gtk::Align::Start).selection_mode(gtk::SelectionMode::None).column_spacing(gap).row_spacing(gap).max_children_per_line(per).min_children_per_line(if self.narrow() { 3 } else { 2 }).build();
             for p in group["items"].as_array().into_iter().flatten() {
-                flow.append(&self.cell(p, sender));
+                let c = self.cell(p, sender);
+                w.cells.borrow_mut().insert(key_of(p), c.clone());
+                flow.append(&c);
             }
             w.groups.append(&flow);
         }
         w.pages.set_visible_child_name(if self.open.is_some() { "viewer" } else { "grid" });
+        self.mark(w);
+    }
+
+    /// Shows which photos are picked: a ring and a tick on each, and the bar.
+    fn mark(&self, w: &Widgets) {
+        for (k, c) in w.cells.borrow().iter() {
+            if self.selected.contains(k) {
+                c.add_css_class("picked");
+            } else {
+                c.remove_css_class("picked");
+            }
+        }
+        if self.selected.is_empty() {
+            w.groups.remove_css_class("picking");
+        } else {
+            w.groups.add_css_class("picking");
+        }
+        let n = self.selected.len();
+        w.picked_count.set_label(&if n == 1 { "1 photo".to_string() } else { format!("{n} photos") });
+        w.picked_actions.set_visible(!self.trash());
+        w.picked_bar.set_visible(n > 0 && self.open.is_none());
+    }
+
+    fn picked(&self) -> Vec<Value> {
+        self.shown().into_iter().filter(|p| self.selected.contains(&key_of(p))).collect()
     }
 
     /// An empty place: what is (not) there in a few words, Add photos where it helps.
@@ -273,8 +346,11 @@ impl Photos {
             }
             overlay.add_overlay(&pill);
         }
+        let tick = gtk::Box::builder().halign(gtk::Align::End).valign(gtk::Align::Start).css_classes(["tick"]).build();
+        tick.append(&uuob_kit_gtk::icon("check", 13, 2.6, "#ffffff"));
+        overlay.add_overlay(&tick);
         let what = if is_video(p) { "Video" } else { "Photo" };
-        let button = gtk::Button::builder().child(&overlay).css_classes(["flat", "cell-button"]).tooltip_text(format!("{what} from {}", core::when_label(p["taken"].as_i64().unwrap_or(0)))).build();
+        let button = gtk::Button::builder().child(&overlay).css_classes(["flat", "cell-button"]).tooltip_text(format!("{what} from {} · Ctrl-click to pick several", core::when_label(p["taken"].as_i64().unwrap_or(0)))).build();
         // Right-click (or a long press): what the viewer offers, without opening it.
         let menu = gtk::Popover::builder().has_arrow(false).css_classes(["web-menu-pop"]).build();
         menu.set_parent(&button);
@@ -309,9 +385,23 @@ impl Photos {
             });
         }
         button.add_controller(right);
+        // Ctrl or Shift: picked, not opened (the button's own click never comes).
+        let picking = gtk::GestureClick::builder().button(1).propagation_phase(gtk::PropagationPhase::Capture).build();
+        {
+            let (sender, p) = (sender.clone(), p.clone());
+            picking.connect_pressed(move |g, _, _, _| {
+                let m = g.current_event_state();
+                let (ctrl, shift) = (m.contains(gdk::ModifierType::CONTROL_MASK), m.contains(gdk::ModifierType::SHIFT_MASK));
+                if ctrl || shift {
+                    g.set_state(gtk::EventSequenceState::Claimed);
+                    sender.input(Msg::Click(p.clone(), ctrl, shift));
+                }
+            });
+        }
+        button.add_controller(picking);
         let sender = sender.clone();
         let p = p.clone();
-        button.connect_clicked(move |_| sender.input(Msg::Open(Some(p.clone()))));
+        button.connect_clicked(move |_| sender.input(Msg::Click(p.clone(), false, false)));
         button.upcast()
     }
 
@@ -331,6 +421,8 @@ impl Photos {
         v.prev.set_visible(i > 0);
         v.next.set_visible(i + 1 < shown.len());
         // The preview at once; the original replaces it when it has arrived.
+        v.zoom.set(1.0);
+        apply_zoom(&v.scroller, &v.picture, 1.0, 1.0);
         v.preview.set_paintable(texture_of(s(p, "thumb")).as_ref());
         v.video.set_media_stream(None::<&gtk::MediaStream>);
         v.stage.set_visible_child_name("preview");
@@ -472,7 +564,15 @@ fn style() {
          .progress { margin: 20px; padding: 10px 18px; border-radius: 999px; background: @popover_bg_color; box-shadow: 0 2px 8px rgba(0,0,0,0.3); }
          .viewer { background: black; color: white; }
          .viewer-notice { padding: 16px; border-radius: 16px; background: rgba(0,0,0,0.6); color: white; }
-         .nav { margin: 12px; }",
+         .nav { margin: 12px; }
+         .cell .tick { margin: 7px; min-width: 22px; min-height: 22px; border-radius: 999px; border: 1.5px solid white; background: rgba(0,0,0,0.25); opacity: 0; }
+         .cell .tick image { opacity: 0; }
+         .picking .cell .tick { opacity: 1; }
+         .cell.picked { box-shadow: inset 0 0 0 3px @accent_bg_color; }
+         .cell.picked .tick { opacity: 1; background: @accent_bg_color; }
+         .cell.picked .tick image { opacity: 1; }
+         .picked-bar { margin: 22px; padding: 6px; border-radius: 999px; background: @popover_bg_color; box-shadow: 0 8px 24px rgba(0,0,0,0.25); }
+         .picked-bar > label { margin: 0 6px 0 10px; font-weight: 600; }",
     );
     gtk::style_context_add_provider_for_display(&gdk::Display::default().expect("display"), &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
 }
@@ -545,6 +645,22 @@ impl relm4::Component for Photos {
         let grid_overlay = gtk::Overlay::new();
         grid_overlay.set_child(Some(&scroll));
         grid_overlay.add_overlay(&progress);
+        let picked_bar = gtk::Box::builder().spacing(6).halign(gtk::Align::Center).valign(gtk::Align::End).css_classes(["picked-bar"]).visible(false).build();
+        let picked_count = gtk::Label::new(None);
+        let picked_actions = gtk::Box::builder().spacing(6).build();
+        let download_b = uuob_kit_gtk::btn("Download…", None, &["primary"]);
+        let delete_b = uuob_kit_gtk::btn("Delete", None, &["danger"]);
+        let unpick = uuob_kit_gtk::icon_btn("close", 17, "Let them go (Esc)");
+        picked_actions.append(&download_b);
+        picked_actions.append(&delete_b);
+        picked_bar.append(&picked_count);
+        picked_bar.append(&picked_actions);
+        picked_bar.append(&unpick);
+        for (b, m) in [(&download_b, 0), (&delete_b, 1), (&unpick, 2)] {
+            let s = sender.clone();
+            b.connect_clicked(move |_| s.input(match m { 0 => Msg::DownloadPicked, 1 => Msg::DeletePicked, _ => Msg::Unselect }));
+        }
+        grid_overlay.add_overlay(&picked_bar);
         let grid = adw::ToolbarView::new();
         grid.add_top_bar(&header);
         grid.set_content(Some(&grid_overlay));
@@ -585,7 +701,57 @@ impl relm4::Component for Photos {
             .build();
         let stage = gtk::Stack::builder().vexpand(true).build();
         stage.add_named(&preview, Some("preview"));
-        stage.add_named(&picture, Some("picture"));
+        // The original in a scroller: zoomed in, it is moved by dragging or scrolling.
+        let scroller = gtk::ScrolledWindow::builder().child(&picture).build();
+        let zoom = Rc::new(Cell::new(1.0f64));
+        stage.add_named(&scroller, Some("picture"));
+        {
+            // Double-click: 2.5× or back.
+            let twice = gtk::GestureClick::new();
+            let s = sender.clone();
+            let z = zoom.clone();
+            twice.connect_pressed(move |_, n, _, _| {
+                if n == 2 {
+                    s.input(Msg::Zoom(if z.get() > 1.0 { 0.0 } else { 2.5 }));
+                }
+            });
+            scroller.add_controller(twice);
+            // A drag moves a zoomed photo.
+            let drag = gtk::GestureDrag::new();
+            let start = Rc::new(Cell::new((0.0, 0.0)));
+            let (sc, st) = (scroller.clone(), start.clone());
+            drag.connect_drag_begin(move |_, _, _| st.set((sc.hadjustment().value(), sc.vadjustment().value())));
+            let sc = scroller.clone();
+            drag.connect_drag_update(move |_, dx, dy| {
+                let (h, v) = start.get();
+                sc.hadjustment().set_value(h - dx);
+                sc.vadjustment().set_value(v - dy);
+            });
+            scroller.add_controller(drag);
+            // Pinch (touchpad, touch screen) and Ctrl+scroll.
+            let pinch = gtk::GestureZoom::new();
+            let base = Rc::new(Cell::new(1.0));
+            let (s, z, b) = (sender.clone(), zoom.clone(), base.clone());
+            pinch.connect_begin(move |_, _| b.set(z.get()));
+            let z = zoom.clone();
+            pinch.connect_scale_changed(move |_, k| {
+                let want = (base.get() * k).clamp(1.0, 8.0);
+                if (want - z.get()).abs() > 0.02 {
+                    s.input(Msg::Zoom(want / z.get()));
+                }
+            });
+            scroller.add_controller(pinch);
+            let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+            let s = sender.clone();
+            wheel.connect_scroll(move |c, _, dy| {
+                if !c.current_event_state().contains(gdk::ModifierType::CONTROL_MASK) {
+                    return glib::Propagation::Proceed;
+                }
+                s.input(Msg::Zoom(if dy < 0.0 { 1.25 } else { 0.8 }));
+                glib::Propagation::Stop
+            });
+            scroller.add_controller(wheel);
+        }
         stage.add_named(&video, Some("video"));
         let missing_page = gtk::Overlay::new();
         missing_page.add_overlay(&missing);
@@ -620,8 +786,9 @@ impl relm4::Component for Photos {
         swipe.set_touch_only(true);
         swipe.connect_swipe({
             let s = sender.clone();
+            let z = zoom.clone();
             move |_, vx, _| {
-                if vx.abs() > 300.0 {
+                if vx.abs() > 300.0 && z.get() <= 1.0 {
                     s.input(Msg::Step(if vx < 0.0 { 1 } else { -1 }));
                 }
             }
@@ -641,10 +808,16 @@ impl relm4::Component for Photos {
             let s = sender.clone();
             let pages = pages.clone();
             move |_, key, _, mods| {
-                if pages.visible_child_name().as_deref() != Some("viewer") {
-                    return glib::Propagation::Proceed;
-                }
                 let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
+                if pages.visible_child_name().as_deref() != Some("viewer") {
+                    // The grid: Ctrl+A picks every photo shown, Escape lets them go.
+                    match key {
+                        gdk::Key::a if ctrl => s.input(Msg::SelectAll),
+                        gdk::Key::Escape => s.input(Msg::Unselect),
+                        _ => return glib::Propagation::Proceed,
+                    }
+                    return glib::Propagation::Stop;
+                }
                 match key {
                     gdk::Key::Escape => s.input(Msg::Close),
                     gdk::Key::Right => s.input(Msg::Step(1)),
@@ -654,6 +827,9 @@ impl relm4::Component for Photos {
                     gdk::Key::Delete => s.input(Msg::Remove(Value::Null)),
                     gdk::Key::i => s.input(Msg::Info(None)),
                     gdk::Key::space => s.input(Msg::Close),
+                    gdk::Key::plus | gdk::Key::equal | gdk::Key::KP_Add => s.input(Msg::Zoom(1.5)),
+                    gdk::Key::minus | gdk::Key::KP_Subtract => s.input(Msg::Zoom(1.0 / 1.5)),
+                    gdk::Key::_0 | gdk::Key::KP_0 => s.input(Msg::Zoom(0.0)),
                     _ => return glib::Propagation::Proceed,
                 }
                 glib::Propagation::Stop
@@ -678,6 +854,7 @@ impl relm4::Component for Photos {
                     ("Videos".into(), "<Control>2".into(), m(|| Msg::Show("videos".into()))),
                     ("Recently deleted".into(), "<Control>3".into(), m(|| Msg::Show("trash".into()))),
                     ("Info".into(), "<Control>i".into(), m(|| Msg::Info(None))),
+                    ("Pick every photo".into(), "<Control>a".into(), m(|| Msg::SelectAll)),
                 ],
             }
             .install(root.upcast_ref());
@@ -706,9 +883,9 @@ impl relm4::Component for Photos {
         });
 
         let all = client.cached_all("photos");
-        let model = Photos { client, months: vec![], all, view: "all".into(), info, open: None, adding: None, error: String::new(), made: HashMap::new(), purged: false, width: 1100 };
-        let viewer = Viewer { when, stage, preview, picture, video, delete, restore, destroy, prev, next, save, copy };
-        let widgets = Widgets { title, column: column.clone(), add, side_rows, rail_rows, close_peek, error, groups, progress, pages, viewer, toasts };
+        let model = Photos { client, months: vec![], all, view: "all".into(), info, open: None, adding: None, error: String::new(), made: HashMap::new(), purged: false, width: 1100, selected: BTreeSet::new(), anchor: None };
+        let viewer = Viewer { when, stage, preview, picture, video, delete, restore, destroy, prev, next, save, copy, scroller, zoom };
+        let widgets = Widgets { title, column: column.clone(), add, side_rows, rail_rows, close_peek, error, groups, progress, pages, viewer, toasts, cells: Rc::new(RefCell::new(HashMap::new())), picked_bar, picked_count, picked_actions };
         model.render(&widgets, &sender);
         // Narrow windows lay the grid out as the web version did on phones.
         root.add_tick_callback({
@@ -789,6 +966,7 @@ impl relm4::Component for Photos {
             Msg::Show(view) => {
                 self.view = view;
                 self.open = None;
+                self.selected.clear();
             }
             Msg::Settings => {
                 let dialog = uuob_kit_gtk::settings_dialog(&self.info, &self.client, false, vec![], || {});
@@ -971,6 +1149,83 @@ impl relm4::Component for Photos {
                 d.present(Some(root));
                 return;
             }
+            Msg::Click(p, ctrl, shift) => {
+                let k = key_of(&p);
+                let shown = self.shown();
+                let at = |key: &str| shown.iter().position(|x| key_of(x) == key);
+                if let (true, Some(i), Some(j)) = (shift, self.anchor.as_deref().and_then(at), at(&k)) {
+                    for x in &shown[i.min(j)..=i.max(j)] {
+                        self.selected.insert(key_of(x));
+                    }
+                } else if ctrl || shift || !self.selected.is_empty() {
+                    if !self.selected.remove(&k) {
+                        self.selected.insert(k.clone());
+                    }
+                    self.anchor = Some(k);
+                } else {
+                    return self.update_with_view(w, Msg::Open(Some(p)), sender, root);
+                }
+                self.mark(w);
+                return;
+            }
+            Msg::SelectAll => {
+                self.selected = self.shown().iter().map(key_of).collect();
+                self.mark(w);
+                return;
+            }
+            Msg::Unselect => {
+                self.selected.clear();
+                self.mark(w);
+                return;
+            }
+            Msg::DeletePicked => {
+                for p in self.picked() {
+                    sender.input(Msg::Remove(p));
+                }
+                self.selected.clear();
+                self.mark(w);
+                return;
+            }
+            Msg::DownloadPicked => {
+                let list = self.picked();
+                if list.is_empty() {
+                    return;
+                }
+                let dialog = gtk::FileDialog::builder().title(if list.len() == 1 { "Download the photo to".to_string() } else { format!("Download {} photos to", list.len()) }).accept_label("Download here").build();
+                let (client, tx) = (self.client.clone(), sender.clone());
+                dialog.select_folder(Some(root), None::<&gio::Cancellable>, move |r| {
+                    let Ok(folder) = r else { return };
+                    let Some(dir) = folder.path() else { return };
+                    glib::spawn_future_local(async move {
+                        // Under their own names, never over a file already there.
+                        let mut taken: Vec<String> = std::fs::read_dir(&dir).map(|d| d.filter_map(|e| e.ok()?.file_name().into_string().ok()).collect()).unwrap_or_default();
+                        let mut saved = 0;
+                        for p in &list {
+                            let Ok(bytes) = client.read_file(Some(s(p, "container")), s(p, "file")).await else { continue };
+                            let name = core::free_name(core::save_name(p.to_string()), taken.clone());
+                            if std::fs::write(dir.join(&name), bytes).is_ok() {
+                                taken.push(name);
+                                saved += 1;
+                            }
+                        }
+                        tx.input(Msg::Note(if saved == list.len() {
+                            if saved == 1 { "Saved".to_string() } else { format!("Saved {saved} photos") }
+                        } else {
+                            format!("Saved {saved} of {}: the rest are on a device that can’t be reached", list.len())
+                        }));
+                        tx.input(Msg::Unselect);
+                    });
+                });
+                return;
+            }
+            Msg::Zoom(k) => {
+                let v = &w.viewer;
+                let from = v.zoom.get();
+                let to = if k == 0.0 { 1.0 } else { (from * k).clamp(1.0, 8.0) };
+                v.zoom.set(to);
+                apply_zoom(&v.scroller, &v.picture, from, to);
+                return;
+            }
             Msg::Destroy(p) => {
                 self.open = None;
                 let client = self.client.clone();
@@ -992,6 +1247,9 @@ impl relm4::Component for Photos {
                 if let Some(m) = months {
                     self.months = m;
                 }
+                // Photos picked that are gone (deleted on another device) are no longer picked.
+                let here: BTreeSet<String> = self.shown().iter().map(key_of).collect();
+                self.selected.retain(|k| here.contains(k));
                 // Anything deleted more than 30 days ago goes for good, once per start.
                 if !self.purged && !self.all.is_empty() {
                     self.purged = true;

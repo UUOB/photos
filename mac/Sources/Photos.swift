@@ -63,7 +63,26 @@ final class PhotosModel {
     var settingsOpen = false
     /// The photo whose details are shown (⌘I).
     var info: J?
-    var open: J?
+    /// The photo in the viewer. Another photo starts unzoomed.
+    var open: J? { didSet { if open?.text != oldValue?.text { zoom = 1; pan = .zero } } }
+    /// The viewer's zoom (1: the whole photo fits) and how far it is moved.
+    var zoom: CGFloat = 1
+    var pan: CGSize = .zero
+    @ObservationIgnored var viewSize: CGSize = .zero
+
+    func zoomBy(_ k: CGFloat) {
+        zoom = min(max(zoom * k, 1), 8)
+        pan = zoom == 1 ? .zero : clampPan(pan, viewSize)
+    }
+
+    /// A zoomed photo moves only as far as its edges reach the window's.
+    func clampPan(_ p: CGSize, _ size: CGSize) -> CGSize {
+        let mx = size.width * (zoom - 1) / 2, my = size.height * (zoom - 1) / 2
+        return CGSize(width: min(max(p.width, -mx), mx), height: min(max(p.height, -my), my))
+    }
+    /// The photos picked in the grid (⌘-click, ⇧-click), by `key`.
+    var selected: Set<String> = []
+    private var anchor: String?
     var confirm: J?
     var adding: (Int, Int)?
     var error = ""
@@ -88,6 +107,55 @@ final class PhotosModel {
     func show(_ place: String) {
         view = place
         open = nil
+        selected = []
+    }
+
+    func key(_ p: J) -> String { "\(p.container.string)/\(p.id)" }
+
+    /// A click on a photo in the grid: ⌘ adds or removes it, ⇧ picks the
+    /// photos from the last one picked to it; while some are picked a plain
+    /// click adds or removes too, otherwise it opens the photo.
+    func click(_ p: J) {
+        let flags = NSEvent.modifierFlags
+        let k = key(p)
+        let list = shown
+        if flags.contains(.shift), let a = anchor, let i = list.firstIndex(where: { key($0) == a }), let j = list.firstIndex(where: { key($0) == k }) {
+            for x in list[min(i, j)...max(i, j)] { selected.insert(key(x)) }
+        } else if flags.contains(.command) || !selected.isEmpty {
+            if selected.remove(k) == nil { selected.insert(k) }
+            anchor = k
+        } else {
+            open = p
+        }
+    }
+
+    var picked: [J] { shown.filter { selected.contains(key($0)) } }
+
+    /// Saves the originals of the picked photos into a folder the user
+    /// chooses, under their own names (never over a file already there).
+    func download(_ list: [J]) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Download Here"
+        panel.message = list.count == 1 ? "Where to save the photo" : "Where to save \(list.count) photos"
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        Task {
+            var taken = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            var saved = 0
+            for p in list {
+                guard let bytes = try? await client.readFile(container: p.container.string, id: p.file.string) else { continue }
+                let name = freeName(name: saveName(record: p.text), taken: taken)
+                if (try? Data(bytes).write(to: folder.appendingPathComponent(name))) != nil {
+                    taken.append(name)
+                    saved += 1
+                }
+            }
+            note = saved == list.count ? (saved == 1 ? "Saved" : "Saved \(saved) photos")
+                : "Saved \(saved) of \(list.count): the rest are on a device that can’t be reached"
+            selected = []
+        }
     }
     var shown: [J] { grid.groups.array.flatMap { $0.items.array } }
 
@@ -95,6 +163,9 @@ final class PhotosModel {
         if let cs = try? await client.containers() { months = J(text: cs).array.filter { !$0.main.bool } }
         let r = J(text: await client.all(collection: "photos"))
         all = r.records.text == "null" ? "[]" : r.records.text
+        // Photos picked that are gone (deleted on another device) are no longer picked.
+        let here = Set(shown.map(key))
+        selected = selected.filter { here.contains($0) }
         // Anything deleted more than 30 days ago goes for good, once per start.
         if !purged && !r.records.array.isEmpty {
             purged = true
@@ -372,12 +443,36 @@ struct PhotosView: View {
             }
             .scrollIndicators(.never)
             .background(Look.bg)
+            .overlay(alignment: .bottom) { if !model.selected.isEmpty { selectionBar } }
         }
+        // ⌘A picks every photo shown; Esc lets them go.
+        .background {
+            Button("") { model.selected = Set(model.shown.map(model.key)) }.keyboardShortcut("a").opacity(0)
+            if !model.selected.isEmpty && model.open == nil { Button("") { model.selected = [] }.keyboardShortcut(.cancelAction).opacity(0) }
+        }
+    }
+
+    /// While photos are picked: how many, Download, Delete, and ✕ to let them go.
+    private var selectionBar: some View {
+        HStack(spacing: 6) {
+            Text(model.selected.count == 1 ? "1 photo" : "\(model.selected.count) photos").font(.system(size: 14, weight: .semibold)).padding(.leading, 10).padding(.trailing, 6)
+            if !model.trash {
+                Button("Download…") { model.download(model.picked) }.buttonStyle(UuobButton(.primary))
+                Button("Delete") { let list = model.picked; model.selected = []; Task { for p in list { await model.remove(p) } } }.buttonStyle(UuobButton(.danger))
+            }
+            IconButton("close", size: 17, help: "Let them go (Esc)") { model.selected = [] }
+        }
+        .padding(6)
+        .background(Look.elevated, in: Capsule())
+        .overlay(Capsule().strokeBorder(Look.lineStrong))
+        .shadow(color: .black.opacity(0.25), radius: 14, y: 8)
+        .padding(.bottom, 22)
     }
 
     private func cell(_ p: J) -> some View {
         let video = p.type.string.hasPrefix("video/")
-        return Button { model.open = p } label: {
+        let picked = model.selected.contains(model.key(p))
+        return Button { model.click(p) } label: {
             ZStack(alignment: .bottomTrailing) {
                 Rectangle().fill(Look.surface2).aspectRatio(1, contentMode: .fit)
                     .overlay {
@@ -392,14 +487,29 @@ struct PhotosView: View {
                     badge("play", p.duration.isNull ? "" : durationLabel(seconds: p.duration.double))
                 }
             }
+            .overlay(alignment: .topTrailing) {
+                // Picked: a blue ring and a tick; while some are picked, the others show an empty circle.
+                if picked || !model.selected.isEmpty {
+                    ZStack {
+                        Circle().fill(picked ? Look.accent : .black.opacity(0.25))
+                        Circle().strokeBorder(.white, lineWidth: 1.5)
+                        if picked { Ico("check", size: 13, stroke: 2.6).foregroundStyle(.white) }
+                    }
+                    .frame(width: 22, height: 22).padding(7)
+                }
+            }
+            .overlay { if picked { RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Look.accent, lineWidth: 3) } }
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
-        .uuobHint("\(video ? "Video" : "Photo") from \(whenLabel(ms: p.taken.int64))")
+        .uuobHint("\(video ? "Video" : "Photo") from \(whenLabel(ms: p.taken.int64)) · ⌘-click to pick several")
         // Right-click (or Control-click): what the viewer offers, without opening it.
         .contextMenu {
             Button("Open") { model.open = p }
             if p.deleted.isNull {
+                if picked && model.selected.count > 1 {
+                    Button("Download \(model.selected.count) Photos…") { model.download(model.picked) }
+                }
                 Button("Save…") { model.save(p) }
                 Button("Copy") { model.copy(p) }
                 Button("Share…") { model.share(p) }
@@ -440,6 +550,12 @@ struct Viewer: View {
                 Text(whenLabel(ms: p.taken.int64)).font(.system(size: 15)).foregroundStyle(.white.opacity(0.8)).lineLimit(1).truncationMode(.tail)
                 Spacer()
                 Button { model.info = p } label: { Ico("info", size: 20) }.buttonStyle(OnBlack()).keyboardShortcut("i").uuobHint("Info (⌘I)")
+                // ⌘+ / ⌘− zoom, ⌘0 fits the photo again.
+                if !video {
+                    Button("") { model.zoomBy(1.5) }.keyboardShortcut("=").opacity(0).frame(width: 0, height: 0)
+                    Button("") { model.zoomBy(1 / 1.5) }.keyboardShortcut("-").opacity(0).frame(width: 0, height: 0)
+                    Button("") { model.zoom = 1; model.pan = .zero }.keyboardShortcut("0").opacity(0).frame(width: 0, height: 0)
+                }
                 // Space closes, as Quick Look does.
                 Button("") { model.open = nil }.keyboardShortcut(.space, modifiers: []).opacity(0).frame(width: 0, height: 0)
                 if !p.deleted.isNull {
@@ -467,9 +583,9 @@ struct Viewer: View {
                 } else if video, let player {
                     VideoPlayerView(player: player)
                 } else if let image {
-                    Image(nsImage: image).resizable().scaledToFit()
+                    Image(nsImage: image).resizable().scaledToFit().modifier(Zoomable(model: model))
                 } else if let t = model.thumb(p) {
-                    Image(nsImage: t).resizable().scaledToFit()
+                    Image(nsImage: t).resizable().scaledToFit().modifier(Zoomable(model: model))
                 }
                 HStack {
                     if i > 0 { Button { model.step(-1) } label: { Ico("left", size: 22) }.buttonStyle(Nav()).keyboardShortcut(.leftArrow, modifiers: []).uuobHint("Previous") }
@@ -542,6 +658,47 @@ struct Viewer: View {
         func makeBody(configuration: Configuration) -> some View {
             configuration.label.foregroundStyle(.white).frame(width: 44, height: 44)
                 .background(.black.opacity(configuration.isPressed ? 0.6 : 0.4), in: Circle()).contentShape(Circle())
+        }
+    }
+}
+
+/// Zoom for the viewer's photo: pinch on the trackpad, double-click (2.5× or
+/// back), ⌘+ / ⌘−; drag to move a zoomed photo, never past its edges.
+struct Zoomable: ViewModifier {
+    @Bindable var model: PhotosModel
+    @State private var start: CGFloat?
+    @State private var from: CGSize?
+
+    func body(content: Content) -> some View {
+        GeometryReader { geo in
+            content
+                .scaleEffect(model.zoom)
+                .offset(model.pan)
+                .frame(width: geo.size.width, height: geo.size.height)
+                .contentShape(Rectangle())
+                .gesture(MagnifyGesture()
+                    .onChanged { v in
+                        let base = start ?? model.zoom
+                        start = base
+                        model.zoom = min(max(base * v.magnification, 1), 8)
+                        model.pan = model.clampPan(model.pan, geo.size)
+                    }
+                    .onEnded { _ in start = nil; if model.zoom <= 1.01 { model.zoom = 1; model.pan = .zero } })
+                .simultaneousGesture(DragGesture(minimumDistance: 2)
+                    .onChanged { v in
+                        guard model.zoom > 1 else { return }
+                        let base = from ?? model.pan
+                        from = base
+                        model.pan = model.clampPan(CGSize(width: base.width + v.translation.width, height: base.height + v.translation.height), geo.size)
+                    }
+                    .onEnded { _ in from = nil })
+                .onTapGesture(count: 2) {
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        if model.zoom > 1 { model.zoom = 1; model.pan = .zero } else { model.zoom = 2.5 }
+                    }
+                }
+                .onAppear { model.viewSize = geo.size }
+                .onChange(of: geo.size) { _, s in model.viewSize = s; model.pan = model.clampPan(model.pan, s) }
         }
     }
 }

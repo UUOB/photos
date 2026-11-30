@@ -168,6 +168,22 @@ pub fn save_name(record: String) -> String {
     format!("{} {:04}-{:02}-{:02} {:02}.{:02}.{ext}", if is_video(&r) { "Video" } else { "Photo" }, z.year(), z.month(), z.day(), z.hour(), z.minute())
 }
 
+/// `name`, or "name 2.ext", "name 3.ext"… when a file of that name is
+/// `taken` already (in the folder, or earlier in the same download), so
+/// downloading many photos never writes one over another.
+#[uniffi::export]
+pub fn free_name(name: String, taken: Vec<String>) -> String {
+    let lower: Vec<String> = taken.iter().map(|t| t.to_lowercase()).collect();
+    if !lower.contains(&name.to_lowercase()) {
+        return name;
+    }
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
+        _ => (name.clone(), String::new()),
+    };
+    (2..).map(|n| format!("{stem} {n}{ext}")).find(|c| !lower.contains(&c.to_lowercase())).expect("a free name")
+}
+
 pub fn is_video(r: &Json) -> bool {
     r["type"].as_str().is_some_and(|t| t.starts_with("video/"))
 }
@@ -300,6 +316,16 @@ pub fn taken_or_now(modified: i64, now: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_download_never_writes_over_a_file() {
+        let t = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(free_name("IMG_1.jpg".into(), t(&[])), "IMG_1.jpg");
+        assert_eq!(free_name("IMG_1.jpg".into(), t(&["img_1.JPG"])), "IMG_1 2.jpg");
+        assert_eq!(free_name("IMG_1.jpg".into(), t(&["IMG_1.jpg", "IMG_1 2.jpg"])), "IMG_1 3.jpg");
+        assert_eq!(free_name("notes".into(), t(&["notes"])), "notes 2");
+        assert_eq!(free_name(".hidden".into(), t(&[".hidden"])), ".hidden 2");
+    }
 
     #[test]
     fn months_and_their_containers() {

@@ -5,6 +5,13 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -131,8 +138,6 @@ import app.uuob.kit.SectionLabel
 import app.uuob.kit.Tokens
 import app.uuob.kit.WebCard
 import app.uuob.kit.WebSheet
-import app.uuob.kit.UpdateButton
-import app.uuob.kit.Updater
 import app.uuob.kit.Uuob
 import app.uuob.kit.json
 import app.uuob.kit.objects
@@ -394,7 +399,7 @@ fun thumbOf(p: JSONObject): ImageBitmap? {
 fun isVideo(p: JSONObject) = p.optString("type").startsWith("video/")
 
 @Composable
-fun PhotosScreen(model: PhotosModel, updater: Updater) {
+fun PhotosScreen(model: PhotosModel) {
   val scope = rememberCoroutineScope()
   // The place shown: "all", "videos" or "trash" (Recently deleted); the phone's drawer; Settings.
   var view by remember { mutableStateOf("all") }
@@ -489,7 +494,7 @@ fun PhotosScreen(model: PhotosModel, updater: Updater) {
               if (here.second > 0) withStyle(SpanStyle(fontWeight = FontWeight.Normal, color = Tokens.text3)) { append(" ${here.second}") }
             }
             Box(Modifier.weight(1f)) {
-              Toolbar(title, compact = compactTitle, menu = if (phone) ({ drawerOpen = true }) else null, add = if (!trashView && model.adding == null) ::pick else null, addDescription = "Add photos") { UpdateButton(updater) }
+              Toolbar(title, compact = compactTitle, menu = if (phone) ({ drawerOpen = true }) else null, add = if (!trashView && model.adding == null) ::pick else null, addDescription = "Add photos")
             }
           }
         }
@@ -665,13 +670,37 @@ private fun Viewer(
       // A long press: what the bar offers, as a menu by the finger.
       var menu by remember(p.optString("id")) { mutableStateOf<DpOffset?>(null) }
       val density = LocalDensity.current
+      // Zoom: two fingers, or a double tap (2.5× or back); a zoomed photo moves
+      // with one finger instead of going to the next.
+      val zoom = remember(p.optString("id")) { mutableFloatStateOf(1f) }
+      val pan = remember(p.optString("id")) { mutableStateOf(Offset.Zero) }
       Box(Modifier.weight(1f).fillMaxWidth()) {
-        Original(p, Modifier.fillMaxSize().navigationBarsPadding().pointerInput(p.optString("id")) {
+        Original(p, zoom.floatValue, pan.value, Modifier.fillMaxSize().navigationBarsPadding().pointerInput(p.optString("id")) {
           if (isVideo(p)) return@pointerInput
           var dx = 0f
-          detectHorizontalDragGestures(onDragStart = { dx = 0f }, onDragEnd = { if (dx < -60) step(1) else if (dx > 60) step(-1) }) { _, d -> dx += d }
+          detectHorizontalDragGestures(onDragStart = { dx = 0f }, onDragEnd = { if (zoom.floatValue == 1f) { if (dx < -60) step(1) else if (dx > 60) step(-1) } }) { _, d -> dx += d }
         }.pointerInput(p.optString("id")) {
-          detectTapGestures(onLongPress = { at -> menu = with(density) { DpOffset(at.x.toDp(), at.y.toDp()) } })
+          detectTapGestures(
+            onLongPress = { at -> menu = with(density) { DpOffset(at.x.toDp(), at.y.toDp()) } },
+            onDoubleTap = { if (!isVideo(p)) { if (zoom.floatValue > 1f) { zoom.floatValue = 1f; pan.value = Offset.Zero } else zoom.floatValue = 2.5f } },
+          )
+        }.pointerInput(p.optString("id")) {
+          if (isVideo(p)) return@pointerInput
+          // Inner, so it sees the fingers first: it takes them only to zoom or move a zoomed photo.
+          awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false)
+            do {
+              val e = awaitPointerEvent()
+              if (e.changes.count { it.pressed } >= 2 || zoom.floatValue > 1f) {
+                val z = (zoom.floatValue * e.calculateZoom()).coerceIn(1f, 8f)
+                val mx = size.width * (z - 1) / 2; val my = size.height * (z - 1) / 2
+                val moved = pan.value + e.calculatePan()
+                zoom.floatValue = z
+                pan.value = if (z == 1f) Offset.Zero else Offset(moved.x.coerceIn(-mx, mx), moved.y.coerceIn(-my, my))
+                if (e.calculatePan() != Offset.Zero || e.calculateZoom() != 1f) e.changes.forEach { it.consume() }
+              }
+            } while (e.changes.any { it.pressed })
+          }
         })
         Box(Modifier.offset(menu?.x ?: 0.dp, menu?.y ?: 0.dp)) {
           DropdownMenu(menu != null, { menu = null }, shape = RoundedCornerShape(14.dp), containerColor = Tokens.surface2) {
@@ -690,8 +719,10 @@ private fun Viewer(
   }
 }
 
+private fun Modifier.zoomed(zoom: Float, pan: Offset) = graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y }
+
 @Composable
-private fun Original(p: JSONObject, modifier: Modifier) {
+private fun Original(p: JSONObject, zoom: Float, pan: Offset, modifier: Modifier) {
   val ctx = LocalContext.current
   val key = p.optString("container") + "/" + p.optString("id")
   var image by remember(key) { mutableStateOf<ImageBitmap?>(null) }
@@ -731,8 +762,8 @@ private fun Original(p: JSONObject, modifier: Modifier) {
         },
         modifier = Modifier.fillMaxSize(),
       )
-      image != null -> Image(image!!, p.optString("name"), Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-      thumb != null -> Image(thumb, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+      image != null -> Image(image!!, p.optString("name"), Modifier.fillMaxSize().zoomed(zoom, pan), contentScale = ContentScale.Fit)
+      thumb != null -> Image(thumb, null, Modifier.fillMaxSize().zoomed(zoom, pan), contentScale = ContentScale.Fit)
     }
   }
 }
