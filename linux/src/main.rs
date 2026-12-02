@@ -1092,11 +1092,22 @@ impl relm4::Component for Photos {
             }
             Msg::Save(p) => {
                 let p = p.unwrap_or_else(current);
-                let dialog = gtk::FileDialog::builder().title("Save").initial_name(core::save_name(p.to_string())).build();
+                // It opens on the folder last saved into, with a name not yet there, so
+                // photos saved one after another (often "Photo <same minute>.jpg")
+                // don't replace each other.
+                thread_local!(static SAVE_DIR: std::cell::RefCell<Option<std::path::PathBuf>> = std::cell::RefCell::new(glib::user_special_dir(glib::UserDirectory::Downloads)));
+                let dir = SAVE_DIR.with(|d| d.borrow().clone());
+                let taken: Vec<String> = dir.as_ref().and_then(|d| std::fs::read_dir(d).ok()).map(|d| d.filter_map(|e| e.ok()?.file_name().into_string().ok()).collect()).unwrap_or_default();
+                let mut b = gtk::FileDialog::builder().title("Save").initial_name(core::free_name(core::save_name(p.to_string()), taken));
+                if let Some(d) = &dir {
+                    b = b.initial_folder(&gio::File::for_path(d));
+                }
+                let dialog = b.build();
                 let (client, tx) = (self.client.clone(), sender.clone());
                 dialog.save(Some(root), None::<&gio::Cancellable>, move |r| {
                     let Ok(file) = r else { return };
                     let Some(path) = file.path() else { return };
+                    SAVE_DIR.with(|d| *d.borrow_mut() = path.parent().map(|p| p.to_path_buf()));
                     glib::spawn_future_local(async move {
                         let note = match client.read_file(Some(s(&p, "container")), s(&p, "file")).await {
                             Ok(bytes) => match std::fs::write(&path, bytes) {

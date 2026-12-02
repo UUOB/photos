@@ -251,12 +251,20 @@ final class PhotosModel {
         return Data(bytes)
     }
 
-    /// Save the original wherever the user picks (⌘S).
+    /// The folder the last photo was saved into: the next save opens there.
+    private var saveFolder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+
+    /// Save the original wherever the user picks (⌘S). The name offered is
+    /// one not yet in that folder, so photos saved one after another (often
+    /// "Photo <same minute>.jpg") don't replace each other.
     func save(_ p: J) {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = saveName(record: p.text)
+        let taken = saveFolder.flatMap { try? FileManager.default.contentsOfDirectory(atPath: $0.path) } ?? []
+        panel.directoryURL = saveFolder
+        panel.nameFieldStringValue = freeName(name: saveName(record: p.text), taken: taken)
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        saveFolder = url.deletingLastPathComponent()
         Task {
             guard let data = await original(p) else { return }
             do { try data.write(to: url); note = "Saved" } catch { note = "Couldn’t save: \(error.localizedDescription)" }
