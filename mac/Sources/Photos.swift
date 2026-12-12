@@ -357,17 +357,13 @@ struct PhotosView: View {
     var body: some View {
         let g = model.grid
         ZStack {
-            // The places on the left (a rail of icons when folded or narrow), the grid on the right.
+            // The places on the left (open or closed), the grid on the right.
             SidebarScaffold {
-                PhotosSidebar(model: model, updater: updater, places: places(g))
-            } rail: {
-                PhotosRail(model: model, places: places(g))
+                PhotosSidebar(model: model, places: places(g))
             } content: {
                 gridView(g)
             } footer: {
                 SettingsFoot { model.settingsOpen = true }
-            } railFooter: {
-                RailButton("settings", help: "Settings (⌘,)") { model.settingsOpen = true }
             }
             .uuobKeys(PhotosApp.commands(model))
             if let (done, total) = model.adding {
@@ -431,7 +427,7 @@ struct PhotosView: View {
                         }
                     }
                     ForEach(Array(g.groups.array.enumerated()), id: \.element.monthId) { n, group in
-                        SectionLabel(group.label.string).padding(.top, 28).padding(.bottom, 8)
+                        SectionLabel(group.label.string).padding(.top, 24).padding(.bottom, 8)
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 4)], spacing: 4) {
                             ForEach(group.items.array, id: \.text) { p in cell(p) }
                         }
@@ -453,7 +449,7 @@ struct PhotosView: View {
     /// While photos are picked: how many, Download, Delete, and ✕ to let them go.
     private var selectionBar: some View {
         HStack(spacing: 6) {
-            Text(model.selected.count == 1 ? "1 photo" : "\(model.selected.count) photos").font(.system(size: 14, weight: .semibold)).padding(.leading, 10).padding(.trailing, 6)
+            Text(model.selected.count == 1 ? "1 photo" : "\(model.selected.count) photos").font(.system(size: 14, weight: .semibold)).padding(.leading, 12).padding(.trailing, 6)
             if !model.trash {
                 Button("Download…") { model.download(model.picked) }.buttonStyle(UuobButton(.primary))
                 Button("Delete") { let list = model.picked; model.selected = []; Task { for p in list { await model.remove(p) } } }.buttonStyle(UuobButton(.danger))
@@ -464,7 +460,7 @@ struct PhotosView: View {
         .background(Look.elevated, in: Capsule())
         .overlay(Capsule().strokeBorder(Look.lineStrong))
         .shadow(color: .black.opacity(0.25), radius: 14, y: 8)
-        .padding(.bottom, 22)
+        .padding(.bottom, 20)
     }
 
     private func cell(_ p: J) -> some View {
@@ -544,10 +540,10 @@ struct Viewer: View {
         let i = model.shown.firstIndex(where: { $0.id == p.id && $0.container == p.container }) ?? 0
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Button { model.open = nil } label: { Ico("close", size: 20) }.buttonStyle(OnBlack()).keyboardShortcut(.cancelAction).uuobHint("Close")
-                Text(whenLabel(ms: p.taken.int64)).font(.system(size: 15)).foregroundStyle(.white.opacity(0.8)).lineLimit(1).truncationMode(.tail)
+                Button { model.open = nil } label: { Ico("close", size: 18) }.buttonStyle(OnBlack()).keyboardShortcut(.cancelAction).uuobHint("Close")
+                Text(whenLabel(ms: p.taken.int64)).font(.system(size: 14)).foregroundStyle(.white.opacity(0.8)).lineLimit(1).truncationMode(.tail)
                 Spacer()
-                Button { model.info = p } label: { Ico("info", size: 20) }.buttonStyle(OnBlack()).keyboardShortcut("i").uuobHint("Info (⌘I)")
+                Button { model.info = p } label: { Ico("info", size: 18) }.buttonStyle(OnBlack()).keyboardShortcut("i").uuobHint("Info (⌘I)")
                 // ⌘+ / ⌘− zoom, ⌘0 fits the photo again.
                 if !video {
                     Button("") { model.zoomBy(1.5) }.keyboardShortcut("=").opacity(0).frame(width: 0, height: 0)
@@ -560,14 +556,14 @@ struct Viewer: View {
                     Button("Restore") { model.open = nil; Task { await model.restore(p) } }.buttonStyle(UuobButton())
                     Button("Delete") { model.confirm = p }.buttonStyle(UuobButton(.danger))
                 } else {
-                    Button { model.share(p, fromButton: true) } label: { Ico("share", size: 20) }.buttonStyle(OnBlack()).background(ShareAnchor(model: model)).uuobHint("Share")
-                    Button { model.copy(p) } label: { Ico("copy", size: 20) }.buttonStyle(OnBlack()).keyboardShortcut("c").uuobHint("Copy (⌘C)")
-                    Button { model.save(p) } label: { Ico("download", size: 20) }.buttonStyle(OnBlack()).keyboardShortcut("s").uuobHint("Save… (⌘S)")
+                    Button { model.share(p, fromButton: true) } label: { Ico("share", size: 18) }.buttonStyle(OnBlack()).background(ShareAnchor(model: model)).uuobHint("Share")
+                    Button { model.copy(p) } label: { Ico("copy", size: 18) }.buttonStyle(OnBlack()).keyboardShortcut("c").uuobHint("Copy (⌘C)")
+                    Button { model.save(p) } label: { Ico("download", size: 18) }.buttonStyle(OnBlack()).keyboardShortcut("s").uuobHint("Save… (⌘S)")
                     Button {
                         let next = model.shown.indices.contains(i + 1) ? model.shown[i + 1] : nil
                         model.open = next
                         Task { await model.remove(p) }
-                    } label: { Ico("trash", size: 20) }.buttonStyle(OnBlack()).keyboardShortcut(.delete, modifiers: []).uuobHint("Delete (⌫)")
+                    } label: { Ico("trash", size: 18) }.buttonStyle(OnBlack()).keyboardShortcut(.delete, modifiers: []).uuobHint("Delete (⌫)")
                 }
             }
             // Below the window's own buttons, which sit over the top left.
@@ -575,9 +571,9 @@ struct Viewer: View {
             ZStack {
                 if missing {
                     if let t = model.thumb(p) { Image(nsImage: t).resizable().scaledToFit().opacity(0.5) }
-                    Text("The original is on a storage device that can’t be reached right now.").font(.system(size: 15)).foregroundStyle(.white)
+                    Text("The original is on a storage device that can’t be reached right now.").font(.system(size: 14)).foregroundStyle(.white)
                         .multilineTextAlignment(.center).frame(maxWidth: 420)
-                        .padding(.horizontal, 18).padding(.vertical, 12).background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .padding(.horizontal, 16).padding(.vertical, 12).background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 } else if video, let player {
                     VideoPlayerView(player: player)
                 } else if let image {
@@ -586,9 +582,9 @@ struct Viewer: View {
                     Image(nsImage: t).resizable().scaledToFit().modifier(Zoomable(model: model))
                 }
                 HStack {
-                    if i > 0 { Button { model.step(-1) } label: { Ico("left", size: 22) }.buttonStyle(Nav()).keyboardShortcut(.leftArrow, modifiers: []).uuobHint("Previous") }
+                    if i > 0 { Button { model.step(-1) } label: { Ico("left", size: 20) }.buttonStyle(Nav()).keyboardShortcut(.leftArrow, modifiers: []).uuobHint("Previous") }
                     Spacer()
-                    if i < model.shown.count - 1 { Button { model.step(1) } label: { Ico("right", size: 22) }.buttonStyle(Nav()).keyboardShortcut(.rightArrow, modifiers: []).uuobHint("Next") }
+                    if i < model.shown.count - 1 { Button { model.step(1) } label: { Ico("right", size: 20) }.buttonStyle(Nav()).keyboardShortcut(.rightArrow, modifiers: []).uuobHint("Next") }
                 }
                 .padding(.horizontal, 14)
             }
@@ -618,7 +614,7 @@ struct Viewer: View {
         .foregroundStyle(.white)
         .overlay(alignment: .bottom) {
             if !model.note.isEmpty {
-                Text(model.note).font(.system(size: 14, weight: .medium)).foregroundStyle(.white)
+                Text(model.note).font(.system(size: 13, weight: .medium)).foregroundStyle(.white)
                     .padding(.horizontal, 16).padding(.vertical, 9).background(.black.opacity(0.75), in: Capsule())
                     .padding(.bottom, 24)
                     .task(id: model.note) { try? await Task.sleep(for: .seconds(2.5)); model.note = "" }
@@ -645,7 +641,7 @@ struct Viewer: View {
     struct OnBlack: ButtonStyle {
         @State private var hover = false
         func makeBody(configuration: Configuration) -> some View {
-            configuration.label.foregroundStyle(.white).frame(width: 36, height: 36)
+            configuration.label.foregroundStyle(.white).frame(width: 32, height: 32)
                 .background(hover || configuration.isPressed ? Color.white.opacity(0.12) : .clear, in: Circle())
                 .contentShape(Circle()).onHover { hover = $0 }
         }
@@ -727,15 +723,14 @@ struct InfoSheet: View {
 /// The sidebar (the kit's): Photos, Videos, Recently deleted; Settings.
 struct PhotosSidebar: View {
     @Bindable var model: PhotosModel
-    @Bindable var updater: Updater
     let places: [(String, String, String, Int)]
     @Environment(\.uuobClosePeek) private var closePeek
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 0) {
             ForEach(places, id: \.0) { p in
                 SidebarRow(title: p.1, selected: model.view == p.0) {
-                    Ico(p.2, size: 20).foregroundStyle(Look.text2)
+                    Ico(p.2, size: SidebarMetrics.glyph).foregroundStyle(Look.text2)
                 } trailing: {
                     // No count by Recently deleted: its name needs the room (the toolbar shows it).
                     Text(p.3 > 0 && p.0 != "trash" ? "\(p.3)" : "")
@@ -744,19 +739,6 @@ struct PhotosSidebar: View {
             Spacer()
         }
         .padding(.bottom, 4)
-    }
-}
-
-/// Folded or narrow: the places' icons, Settings.
-struct PhotosRail: View {
-    @Bindable var model: PhotosModel
-    let places: [(String, String, String, Int)]
-
-    var body: some View {
-        VStack(spacing: 6) {
-            ForEach(places, id: \.0) { p in RailButton(p.2, help: p.1, selected: model.view == p.0) { model.show(p.0) } }
-            Spacer()
-        }
     }
 }
 

@@ -18,7 +18,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import app.uuob.kit.DetailSheet
 import app.uuob.kit.EmptyState
-import app.uuob.kit.RailIcon
 import app.uuob.kit.SettingsSheet
 import app.uuob.kit.Shortcuts
 import app.uuob.kit.ShortcutsHost
@@ -27,6 +26,9 @@ import app.uuob.kit.SidebarScaffold
 import app.uuob.kit.SettingsFoot
 import app.uuob.kit.LocalDrawerMode
 import app.uuob.kit.Toolbar
+import app.uuob.kit.titleSize
+import app.uuob.kit.titleSpacing
+import app.uuob.kit.leadShift
 import app.uuob.kit.Narrow
 import app.uuob.kit.SheetTitle
 import app.uuob.kit.Toast
@@ -458,16 +460,11 @@ fun PhotosScreen(model: PhotosModel) {
   )
   ShortcutsHost(shortcuts) {
   SidebarScaffold(drawerOpen, { drawerOpen = it }, sidebar = {
-    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(Modifier.weight(1f)) {
       places.forEach { (p, n) ->
-        SidebarRow(p.second, view == p.first, { go(p.first) }, leading = { Icon24(p.third, size = 20.dp, tint = Tokens.text2) }) { if (n > 0 && p.first != "trash") Text("$n", fontSize = 13.sp) }
+        SidebarRow(p.second, view == p.first, { go(p.first) }, leading = { Icon24(p.third, size = 22.dp, tint = Tokens.text2) }) { if (n > 0 && p.first != "trash") Text("$n", fontSize = 14.sp) }
       }
     }
-  }, rail = {
-    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-      places.forEach { (p, _) -> RailIcon(p.third, p.second, view == p.first) { go(p.first) } }
-    }
-    RailIcon("settings", "Settings") { settingsOpen = true }
   }, footer = {
     SettingsFoot { settingsOpen = true }
   }) {
@@ -482,16 +479,16 @@ fun PhotosScreen(model: PhotosModel) {
       modifier = Modifier.fillMaxSize().safeDrawingPadding().widthIn(max = 1096.dp).align(Alignment.TopCenter),
     ) {
       item(span = { GridItemSpan(maxLineSpan) }) {
-        Row(Modifier.padding(bottom = if (chosen.isEmpty()) 0.dp else if (narrow) 12.dp else 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.padding(bottom = if (chosen.isEmpty()) 0.dp else if (narrow) 12.dp else 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
           if (chosen.isNotEmpty()) {
-            // The ✕ and the trash on the page edges, like the title and the + they replace.
+            // In place of the title row (P30): the ✕ on the page edge, where the title starts, then what can be done to them at the right.
             IconBtn("close", { chosen = emptySet() }, description = "Clear selection", edge = Edge.Start)
-            Text("${chosen.size} selected", fontSize = if (narrow) 28.sp else 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.85).sp, maxLines = 1, modifier = Modifier.weight(1f))
-            if (!trashView) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-              // 12 apart, so each keeps a full 48 to tap.
-              IconBtn("share", { share(picked); chosen = emptySet() }, size = 20.dp, description = "Share")
-              IconBtn("download", { download(picked); chosen = emptySet() }, size = 20.dp, description = "Download")
-              IconBtn("trash", { val list = picked; chosen = emptySet(); scope.launch { list.forEach { model.remove(it) } } }, size = 20.dp, description = "Delete", edge = Edge.End)
+            // With the ✕'s glyph on the edge, the text follows it as the kit's title follows a menu glyph.
+            Text("${chosen.size} selected", fontSize = titleSize, fontWeight = FontWeight.Bold, letterSpacing = titleSpacing, maxLines = 1, modifier = Modifier.weight(1f).offset(x = leadShift("close")))
+            if (!trashView) {
+              IconBtn("share", { share(picked); chosen = emptySet() }, description = "Share")
+              IconBtn("download", { download(picked); chosen = emptySet() }, description = "Download")
+              IconBtn("trash", { val list = picked; chosen = emptySet(); scope.launch { list.forEach { model.remove(it) } } }, description = "Delete", edge = Edge.End)
             } else {
               Btn("Restore", { val list = picked; chosen = emptySet(); scope.launch { list.forEach { model.restore(it) } } })
             }
@@ -503,7 +500,7 @@ fun PhotosScreen(model: PhotosModel) {
               if (here.second > 0) withStyle(SpanStyle(fontWeight = FontWeight.Normal, color = Tokens.text3)) { append(" ${here.second}") }
             }
             Box(Modifier.weight(1f)) {
-              Toolbar(title, compact = narrow, menu = if (phone) ({ drawerOpen = true }) else null, add = if (!trashView && model.adding == null) ::pick else null, addDescription = "Add photos")
+              Toolbar(title, compact = narrow, add = if (!trashView && model.adding == null) ::pick else null, addDescription = "Add photos")
             }
           }
         }
@@ -520,7 +517,7 @@ fun PhotosScreen(model: PhotosModel) {
       }
       groups.forEachIndexed { gi, group ->
         item(span = { GridItemSpan(maxLineSpan) }, key = "m" + group.optString("month")) {
-          SectionLabel(group.optString("label"), Modifier.padding(top = 28.dp, bottom = 8.dp))
+          SectionLabel(group.optString("label"), Modifier.padding(top = 24.dp, bottom = 8.dp))
         }
         items(objects(group.optJSONArray("items")?.toString()), key = { it.optString("container") + "/" + it.optString("id") }) { p ->
           val k = keyOf(p)
@@ -565,9 +562,9 @@ fun PhotosScreen(model: PhotosModel) {
       val rows = objects(details(p.toString()))
       rows.forEachIndexed { i, r ->
         IconRow(r.optString("icon"), last = i == rows.size - 1) {
-          Text(r.optString("label"), fontSize = 15.sp, color = Tokens.text2)
+          Text(r.optString("label"), fontSize = 16.sp, color = Tokens.text2)
           Spacer(Modifier.weight(1f))
-          Text(r.optString("value"), fontSize = 15.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.MiddleEllipsis)
+          Text(r.optString("value"), fontSize = 16.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.MiddleEllipsis)
         }
       }
     }
@@ -658,7 +655,7 @@ private fun Viewer(
       // On the page's 16 edges, each round button a full 48 to tap (12 apart).
       Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         IconBtn("close", onClose, tint = Color.White, description = "Close", edge = Edge.Start)
-        Text(whenLabel(p.optLong("taken")), color = Color.White.copy(alpha = 0.8f), fontSize = 15.sp, modifier = Modifier.weight(1f))
+        Text(whenLabel(p.optLong("taken")), color = Color.White.copy(alpha = 0.8f), fontSize = 16.sp, modifier = Modifier.weight(1f))
         if (p.has("deleted")) {
           Btn("Restore", onRestore)
           Btn("Delete", onDestroy, kind = BtnKind.Danger)
@@ -708,7 +705,7 @@ private fun Viewer(
           DropdownMenu(menu != null, { menu = null }, shape = RoundedCornerShape(14.dp), containerColor = Tokens.surface2) {
             val items = if (p.has("deleted")) listOf("Restore" to onRestore, "Delete forever…" to onDestroy)
               else listOf("Download" to onDownload, "Share" to onShare, "Info" to onInfo, "Delete" to onDelete)
-            items.forEach { (label, act) -> DropdownMenuItem({ Text(label, fontSize = 15.sp, fontWeight = FontWeight.Medium) }, { menu = null; act() }) }
+            items.forEach { (label, act) -> DropdownMenuItem({ Text(label, fontSize = 16.sp, fontWeight = FontWeight.Medium) }, { menu = null; act() }) }
           }
         }
       }
