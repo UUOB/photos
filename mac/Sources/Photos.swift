@@ -373,12 +373,7 @@ struct PhotosView: View {
             if let (done, total) = model.adding {
                 VStack {
                     Spacer()
-                    Text("Adding \(min(done + 1, total)) of \(total)…").font(.system(size: 14))
-                        .padding(.horizontal, 18).padding(.vertical, 10)
-                        .background(Look.elevated, in: Capsule())
-                        .overlay(Capsule().strokeBorder(Look.lineStrong))
-                        .shadow(color: .black.opacity(0.25), radius: 14, y: 8)
-                        .padding(20)
+                    Toast(text: "Adding \(min(done + 1, total)) of \(total)…")
                 }
             }
             // The viewer covers the whole window, black, as on the web.
@@ -387,9 +382,7 @@ struct PhotosView: View {
             if model.open == nil && !model.note.isEmpty {
                 VStack {
                     Spacer()
-                    Text(model.note).font(.system(size: 14, weight: .medium))
-                        .padding(.horizontal, 16).padding(.vertical, 9).background(Look.elevated, in: Capsule())
-                        .shadow(radius: 8).padding(.bottom, 24)
+                    Toast(text: model.note)
                         .task(id: model.note) { try? await Task.sleep(for: .seconds(2.5)); model.note = "" }
                 }
             }
@@ -423,10 +416,9 @@ struct PhotosView: View {
     private func gridView(_ g: J) -> some View {
         let here = places(g).first { $0.0 == model.view } ?? ("all", "Photos", "photo", g.photos.int)
         return GeometryReader { geo in
-            let compact = geo.size.width < 640
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    Toolbar(title: titleText(here.1, here.3 > 0 ? "\(here.3)" : ""), compact: compact,
+                    Toolbar(title: titleText(here.1, here.3 > 0 ? "\(here.3)" : ""),
                             add: model.trash || model.adding != nil ? nil : { model.pick() }, addHelp: "Add photos (⌘N)") {
                         UpdateButton(updater: updater)
                     }
@@ -439,15 +431,13 @@ struct PhotosView: View {
                         }
                     }
                     ForEach(Array(g.groups.array.enumerated()), id: \.element.monthId) { n, group in
-                        SectionLabel(group.label.string).padding(.top, n == 0 ? 6 : 26).padding(.bottom, 10)
+                        SectionLabel(group.label.string).padding(.top, 28).padding(.bottom, 8)
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 4)], spacing: 4) {
                             ForEach(group.items.array, id: \.text) { p in cell(p) }
                         }
                     }
                 }
-                .frame(maxWidth: 1040)
-                .padding(.horizontal, compact ? 14 : 28).padding(.top, compact ? 40 : 48).padding(.bottom, 48)
-                .frame(maxWidth: .infinity)
+                .pageFrame(maxWidth: 1040)
             }
             .scrollIndicators(.never)
             .background(Look.bg)
@@ -525,7 +515,7 @@ struct PhotosView: View {
                 Button("Delete") { Task { await model.remove(p) } }
             } else {
                 Button("Restore") { Task { await model.restore(p) } }
-                Button("Delete Forever…") { model.confirm = p }
+                Button("Delete forever…") { model.confirm = p }
             }
         }
     }
@@ -618,7 +608,7 @@ struct Viewer: View {
                     }
                 } else {
                     Button("Restore") { model.open = nil; Task { await model.restore(p) } }
-                    Button("Delete Forever…") { model.confirm = p }
+                    Button("Delete forever…") { model.confirm = p }
                 }
             }
 
@@ -743,10 +733,9 @@ struct PhotosSidebar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Color.clear.frame(height: 36) // the window's buttons
             ForEach(places, id: \.0) { p in
                 SidebarRow(title: p.1, selected: model.view == p.0) {
-                    Ico(p.2, size: 19).foregroundStyle(Look.text2)
+                    Ico(p.2, size: 20).foregroundStyle(Look.text2)
                 } trailing: {
                     // No count by Recently deleted: its name needs the room (the toolbar shows it).
                     Text(p.3 > 0 && p.0 != "trash" ? "\(p.3)" : "")
@@ -754,7 +743,7 @@ struct PhotosSidebar: View {
             }
             Spacer()
         }
-        .padding(.horizontal, 12).padding(.top, 20).padding(.bottom, 4)
+        .padding(.bottom, 4)
     }
 }
 
@@ -765,11 +754,9 @@ struct PhotosRail: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            Color.clear.frame(height: 30) // the window's buttons
             ForEach(places, id: \.0) { p in RailButton(p.2, help: p.1, selected: model.view == p.0) { model.show(p.0) } }
             Spacer()
         }
-        .padding(.top, 4)
     }
 }
 
@@ -789,17 +776,6 @@ final class AVPlayerViewHost: AVPlayerView {}
 extension J {
     /// Ids for `ForEach`.
     var monthId: String { self["month"].string }
-}
-
-/// Settings on the toggle's line at the sidebar's foot; closes the sidebar
-/// shown over a narrow window first.
-struct SettingsFoot: View {
-    let open: () -> Void
-    @Environment(\.uuobClosePeek) private var closePeek
-    var body: some View {
-        SidebarRow(title: "Settings") { Ico("settings", size: 19).foregroundStyle(Look.text2) } action: { closePeek(); open() }
-            .uuobHint("Settings (⌘,)")
-    }
 }
 
 /// Behind the viewer's Share button: the view its menu hangs from.

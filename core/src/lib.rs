@@ -124,15 +124,15 @@ pub fn details(record: String) -> String {
             rows.push(serde_json::json!({ "icon": icon, "label": label, "value": value }));
         }
     };
-    row("photo", "Name", r["name"].as_str().unwrap_or("").to_string());
+    row("notes", "Name", r["name"].as_str().unwrap_or("").to_string());
     if let Some(t) = r["taken"].as_i64() {
         row("calendar", "Taken", when_label(t));
     }
     let kind = r["type"].as_str().unwrap_or("");
     let ext = kind.split('/').nth(1).unwrap_or("").split(['+', ';']).next().unwrap_or("").to_uppercase();
-    row("list", "Kind", if kind.is_empty() { String::new() } else if is_video(&r) { format!("{ext} video") } else { format!("{ext} image") });
+    row("info", "Kind", if kind.is_empty() { String::new() } else if is_video(&r) { format!("{ext} video") } else { format!("{ext} image") });
     if let Some(b) = r["size"].as_i64() {
-        row("download", "Size", size_label(b));
+        row("server", "Size", size_label(b));
     }
     if let (Some(w), Some(h)) = (r["w"].as_i64(), r["h"].as_i64()) {
         row("photo", "Dimensions", format!("{w} × {h}"));
@@ -141,7 +141,7 @@ pub fn details(record: String) -> String {
         row("play", "Length", duration_label(d));
     }
     if let Some(a) = r["added"].as_i64() {
-        row("plus", "Added", when_label(a));
+        row("clock", "Added", when_label(a));
     }
     Json::Array(rows).to_string()
 }

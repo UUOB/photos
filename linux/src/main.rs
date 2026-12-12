@@ -203,21 +203,19 @@ impl Photos {
     /// `width`: the grid's own (beside the sidebar or the rail). Under 560:
     /// three columns that fill it, as on phones.
     fn narrow(&self) -> bool {
-        self.width > 0 && self.width < 560
+        self.width > 0 && self.width < 536
     }
 
     fn cell_size(&self) -> i32 {
-        if self.narrow() { ((self.width - 24 - 6) / 3).max(60) } else { 150 }
+        if self.narrow() { ((self.width - 6) / 3).max(60) } else { 150 }
     }
 
     fn render(&self, w: &Widgets, sender: &ComponentSender<Self>) {
         let g = self.gallery();
         if self.narrow() {
             w.column.add_css_class("narrow");
-            w.title.add_css_class("compact");
         } else {
             w.column.remove_css_class("narrow");
-            w.title.remove_css_class("compact");
         }
         let places = [("all", "Photos", "photo", g["photos"].as_u64().unwrap_or(0)), ("videos", "Videos", "play", g["videos"].as_u64().unwrap_or(0)), ("trash", "Recently deleted", "trash", g["trash"].as_u64().unwrap_or(0))];
         let (name, count) = places.iter().find(|p| p.0 == self.view).map(|p| (p.1, p.3)).unwrap_or(("Photos", 0));
@@ -239,7 +237,7 @@ impl Photos {
             let on = id == self.view;
             // No count by Recently deleted: its name needs the room (the toolbar shows it).
             let count = gtk::Label::new(Some(&if n == 0 || id == "trash" { String::new() } else { n.to_string() }));
-            let row = uuob_kit_gtk::sidebar_row(Some(uuob_kit_gtk::icon(icon, 19, 1.75, "text2").upcast_ref()), label, Some(count.upcast_ref()), on);
+            let row = uuob_kit_gtk::sidebar_row(Some(uuob_kit_gtk::icon(icon, 20, 1.75, "text2").upcast_ref()), label, Some(count.upcast_ref()), on);
             let rail = uuob_kit_gtk::rail_icon(icon, label, on);
             for b in [&row, &rail] {
                 let (tx, id, close) = (sender.clone(), id.to_string(), w.close_peek.clone());
@@ -265,8 +263,11 @@ impl Photos {
             w.groups.append(&self.intro(sender));
         }
         w.cells.borrow_mut().clear();
-        for group in groups {
-            w.groups.append(&gtk::Label::builder().label(s(&group, "label").to_uppercase()).xalign(0.0).css_classes(["section-label", "month"]).build());
+        for (n, group) in groups.into_iter().enumerate() {
+            let label = uuob_kit_gtk::section_label(s(&group, "label"));
+            // The first month: no 28 over it, the toolbar's room is there.
+            uuob_kit_gtk::first_section(&label, n == 0);
+            w.groups.append(&label);
             let (gap, per) = if self.narrow() { (3, 3) } else { (4, 30) };
             let flow = gtk::FlowBox::builder().homogeneous(true).halign(gtk::Align::Start).selection_mode(gtk::SelectionMode::None).column_spacing(gap).row_spacing(gap).max_children_per_line(per).min_children_per_line(if self.narrow() { 3 } else { 2 }).build();
             for p in group["items"].as_array().into_iter().flatten() {
@@ -306,19 +307,19 @@ impl Photos {
 
     /// An empty place: what is (not) there in a few words, Add photos where it helps.
     fn intro(&self, sender: &ComponentSender<Self>) -> gtk::Widget {
-        let (icon, headline) = match self.view.as_str() {
-            "trash" => ("trash", "Nothing here"),
-            "videos" => ("play", "No videos"),
-            _ => ("photo", "No photos yet"),
+        let (icon, headline, detail) = match self.view.as_str() {
+            "trash" => ("trash", "Nothing here", "Photos and videos you delete show here."),
+            "videos" => ("play", "No videos", "Videos you add show here."),
+            _ => ("photo", "No photos yet", "Add photos and videos from this computer."),
         };
-        let add = (self.view == "all").then(|| {
+        let add = (self.view != "trash").then(|| {
             let add = uuob_kit_gtk::btn("Add photos", Some("plus"), &["primary"]);
             add.set_sensitive(self.adding.is_none());
             let sender = sender.clone();
             add.connect_clicked(move |_| sender.input(Msg::Pick));
             add
         });
-        uuob_kit_gtk::empty_state(icon, headline, "orange", add.as_ref()).upcast()
+        uuob_kit_gtk::empty_state_with(icon, headline, detail, "orange", add.as_ref()).upcast()
     }
 
     fn cell(&self, p: &Value, sender: &ComponentSender<Self>) -> gtk::Widget {
@@ -539,29 +540,14 @@ async fn futures_select<T>(a: impl std::future::Future<Output = Option<T>>, b: i
 fn style() {
     let css = gtk::CssProvider::new();
     css.load_from_string(
-        "popover.web-menu-pop > contents { background: @uuob_surface2; border: 1px solid alpha(@window_fg_color, 0.14); border-radius: 14px; padding: 6px; box-shadow: 0 12px 32px rgba(0,0,0,0.2); }
-         button.web-menu-item { min-height: 36px; padding: 0 12px; border-radius: 9px; background: none; box-shadow: none; font-size: 15px; font-weight: 500; min-width: 160px; }
-         button.web-menu-item > label { margin: 0; }
-         button.web-menu-item:hover { background: alpha(@window_fg_color, 0.06); }
-         .grid-page { padding: 6px 32px 48px; }
-         .grid-page.narrow { padding: 0 12px 32px; }
-         .grid-page.narrow .large-title { font-size: 30px; }
-         .grid-page.narrow .cell, .grid-page.narrow .cell-button { border-radius: 3px; }
-         .photos-head { margin-bottom: 18px; }
-         .side-col { padding: 4px 12px 12px; }
-         .month { margin: 26px 0 10px; }
-         .month:first-child { margin-top: 6px; }
-         .intro { padding: 44px 24px; margin-top: 24px; }
-         .intro .glyph { min-width: 60px; min-height: 60px; border-radius: 18px; background: @uuob_surface2; margin-bottom: 12px; }
-         .headline { font-size: 17px; font-weight: 600; }
-         .intro-text { margin: 4px 0 18px; }
+        ".grid-page.narrow .cell, .grid-page.narrow .cell-button { border-radius: 3px; }
          button.icon-btn.on-black:hover { background: alpha(white, 0.12); }
          button.icon-btn.nav { min-width: 44px; min-height: 44px; background: rgba(0,0,0,0.4); margin: 14px; }
          .cell { border-radius: 6px; background: @uuob_surface2; }
          flowboxchild { padding: 0; }
          .cell-button { padding: 0; border-radius: 6px; }
          .badge { margin: 6px; padding: 2px 7px; border-radius: 999px; font-size: 12px; font-weight: 600; color: white; background: rgba(0,0,0,0.55); }
-         .progress { margin: 20px; padding: 10px 18px; border-radius: 999px; background: @popover_bg_color; box-shadow: 0 2px 8px rgba(0,0,0,0.3); }
+         .progress { margin: 24px; padding: 12px 20px; border-radius: 999px; background: @dialog_bg_color; border: 1px solid alpha(@window_fg_color, 0.14); box-shadow: 0 8px 28px rgba(0,0,0,0.25); font-size: 15px; font-weight: 500; }
          .viewer { background: black; color: white; }
          .viewer-notice { padding: 16px; border-radius: 16px; background: rgba(0,0,0,0.6); color: white; }
          .nav { margin: 12px; }
@@ -604,19 +590,14 @@ impl relm4::Component for Photos {
         // The sidebar (the kit's): Photos, Videos, Recently deleted; Settings.
         let side_rows = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).build();
         // Settings goes on the toggle's line at the sidebar's foot (the kit's footer).
-        let settings = uuob_kit_gtk::sidebar_row(Some(uuob_kit_gtk::icon("settings", 19, 1.75, "text2").upcast_ref()), "Settings", None, false);
+        let settings = uuob_kit_gtk::sidebar_row(Some(uuob_kit_gtk::icon("settings", 20, 1.75, "text2").upcast_ref()), "Settings", None, false);
         settings.connect_clicked({
             let s = sender.clone();
             move |_| s.input(Msg::Settings)
         });
-        let side = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).vexpand(true).css_classes(["side-col"]).build();
+        let side = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).vexpand(true).build();
         side.append(&side_rows);
-        let side_view = adw::ToolbarView::new();
-        let sh = adw::HeaderBar::builder().show_title(false).show_end_title_buttons(false).build();
-        sh.pack_start(&uuob_kit_gtk::update_button(FEED, info.version.clone()));
-        side_view.add_top_bar(&sh);
-        side_view.set_content(Some(&gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&side).build()));
-        let rail = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_top(12).vexpand(true).build();
+        let rail = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).vexpand(true).build();
         let rail_rows = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
         rail.append(&rail_rows);
         let rail_settings = uuob_kit_gtk::rail_icon("settings", "Settings (Ctrl+,)", false);
@@ -635,11 +616,13 @@ impl relm4::Component for Photos {
         });
         let error = gtk::Label::builder().wrap(true).xalign(0.0).css_classes(["error"]).visible(false).build();
         let groups = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).css_classes(["grid-page"]).build();
+        // No spacing under the toolbar: it keeps the kit's 18 to the first month.
+        error.set_margin_bottom(8);
+        let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["grid-page"]).build();
         column.append(&top);
         column.append(&error);
         column.append(&groups);
-        let clamp = adw::Clamp::builder().maximum_size(1040).tightening_threshold(1040).child(&column).build();
+        let clamp = uuob_kit_gtk::page_column(1040, &column);
         let scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&clamp).build();
         let progress = gtk::Label::builder().halign(gtk::Align::Center).valign(gtk::Align::End).css_classes(["progress"]).visible(false).build();
         let grid_overlay = gtk::Overlay::new();
@@ -795,7 +778,8 @@ impl relm4::Component for Photos {
         });
         picture.add_controller(swipe);
 
-        let scaffold = uuob_kit_gtk::SidebarScaffold::new("photos", &side_view, &rail, &grid);
+        let scaffold = uuob_kit_gtk::SidebarScaffold::new("photos", &side, &rail, &grid);
+        scaffold.set_header(&uuob_kit_gtk::update_button(FEED, info.version.clone()));
         scaffold.set_footer(&settings);
         scaffold.set_rail_footer(&rail_settings);
         let pages = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).hhomogeneous(false).vhomogeneous(false).build();
@@ -892,8 +876,9 @@ impl relm4::Component for Photos {
             let s = sender.clone();
             let last = std::cell::Cell::new(0);
             let area = grid_overlay.clone();
-            move |_, _| {
-                let w = area.width();
+            move |root, _| {
+                // The months' own width: the grid's, less the page column's sides.
+                let w = area.width() - 2 * uuob_kit_gtk::page_side(root);
                 if w > 0 && w != last.get() {
                     last.set(w);
                     s.input(Msg::Width(w));
@@ -1087,7 +1072,7 @@ impl relm4::Component for Photos {
                 return;
             }
             Msg::Note(t) => {
-                w.toasts.add_toast(adw::Toast::builder().title(&t).timeout(3).build());
+                w.toasts.add_toast(uuob_kit_gtk::toast(&t));
                 return;
             }
             Msg::Save(p) => {

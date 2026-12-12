@@ -24,8 +24,13 @@ import app.uuob.kit.Shortcuts
 import app.uuob.kit.ShortcutsHost
 import app.uuob.kit.SidebarRow
 import app.uuob.kit.SidebarScaffold
+import app.uuob.kit.SettingsFoot
 import app.uuob.kit.LocalDrawerMode
 import app.uuob.kit.Toolbar
+import app.uuob.kit.Narrow
+import app.uuob.kit.SheetTitle
+import app.uuob.kit.Toast
+import app.uuob.kit.pagePadding
 import androidx.compose.foundation.layout.height
 import android.content.Context
 import android.graphics.Bitmap
@@ -132,6 +137,8 @@ import app.uuob.kit.BtnKind
 import app.uuob.kit.Colors
 import app.uuob.kit.Icon24
 import app.uuob.kit.IconBtn
+import app.uuob.kit.Edge
+import app.uuob.kit.ConfirmActions
 import app.uuob.kit.IconRow
 import app.uuob.kit.Pill
 import app.uuob.kit.SectionLabel
@@ -453,7 +460,7 @@ fun PhotosScreen(model: PhotosModel) {
   SidebarScaffold(drawerOpen, { drawerOpen = it }, sidebar = {
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
       places.forEach { (p, n) ->
-        SidebarRow(p.second, view == p.first, { go(p.first) }, leading = { Icon24(p.third, size = 19.dp, tint = Tokens.text2) }) { if (n > 0 && p.first != "trash") Text("$n", fontSize = 14.sp) }
+        SidebarRow(p.second, view == p.first, { go(p.first) }, leading = { Icon24(p.third, size = 20.dp, tint = Tokens.text2) }) { if (n > 0 && p.first != "trash") Text("$n", fontSize = 13.sp) }
       }
     }
   }, rail = {
@@ -462,27 +469,29 @@ fun PhotosScreen(model: PhotosModel) {
     }
     RailIcon("settings", "Settings") { settingsOpen = true }
   }, footer = {
-    SidebarRow("Settings", onClick = { drawerOpen = false; settingsOpen = true }, leading = { Icon24("settings", size = 19.dp, tint = Tokens.text2) })
+    SettingsFoot { settingsOpen = true }
   }) {
   BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
     val phone = LocalDrawerMode.current
-    val compactTitle = maxWidth < 720.dp
+    val narrow = maxWidth < Narrow
     LazyVerticalGrid(
       columns = if (phone) GridCells.Fixed(3) else GridCells.Adaptive(150.dp),
-      contentPadding = PaddingValues(start = if (phone) 14.dp else 28.dp, end = if (phone) 14.dp else 28.dp, top = if (phone) 12.dp else 26.dp, bottom = 48.dp),
+      contentPadding = pagePadding(narrow),
       horizontalArrangement = Arrangement.spacedBy(if (phone) 3.dp else 4.dp),
       verticalArrangement = Arrangement.spacedBy(if (phone) 3.dp else 4.dp),
-      modifier = Modifier.fillMaxSize().safeDrawingPadding().widthIn(max = 1104.dp).align(Alignment.TopCenter),
+      modifier = Modifier.fillMaxSize().safeDrawingPadding().widthIn(max = 1096.dp).align(Alignment.TopCenter),
     ) {
       item(span = { GridItemSpan(maxLineSpan) }) {
-        Row(Modifier.padding(bottom = if (chosen.isNotEmpty()) 18.dp else 0.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.padding(bottom = if (chosen.isEmpty()) 0.dp else if (narrow) 12.dp else 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
           if (chosen.isNotEmpty()) {
-            IconBtn("close", { chosen = emptySet() }, description = "Clear selection")
-            Text("${chosen.size} selected", fontSize = if (phone) 26.sp else 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp, maxLines = 1, modifier = Modifier.weight(1f))
-            if (!trashView) {
+            // The ✕ and the trash on the page edges, like the title and the + they replace.
+            IconBtn("close", { chosen = emptySet() }, description = "Clear selection", edge = Edge.Start)
+            Text("${chosen.size} selected", fontSize = if (narrow) 28.sp else 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.85).sp, maxLines = 1, modifier = Modifier.weight(1f))
+            if (!trashView) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+              // 12 apart, so each keeps a full 48 to tap.
               IconBtn("share", { share(picked); chosen = emptySet() }, size = 20.dp, description = "Share")
               IconBtn("download", { download(picked); chosen = emptySet() }, size = 20.dp, description = "Download")
-              IconBtn("trash", { val list = picked; chosen = emptySet(); scope.launch { list.forEach { model.remove(it) } } }, size = 20.dp, description = "Delete")
+              IconBtn("trash", { val list = picked; chosen = emptySet(); scope.launch { list.forEach { model.remove(it) } } }, size = 20.dp, description = "Delete", edge = Edge.End)
             } else {
               Btn("Restore", { val list = picked; chosen = emptySet(); scope.launch { list.forEach { model.restore(it) } } })
             }
@@ -494,7 +503,7 @@ fun PhotosScreen(model: PhotosModel) {
               if (here.second > 0) withStyle(SpanStyle(fontWeight = FontWeight.Normal, color = Tokens.text3)) { append(" ${here.second}") }
             }
             Box(Modifier.weight(1f)) {
-              Toolbar(title, compact = compactTitle, menu = if (phone) ({ drawerOpen = true }) else null, add = if (!trashView && model.adding == null) ::pick else null, addDescription = "Add photos")
+              Toolbar(title, compact = narrow, menu = if (phone) ({ drawerOpen = true }) else null, add = if (!trashView && model.adding == null) ::pick else null, addDescription = "Add photos")
             }
           }
         }
@@ -511,7 +520,7 @@ fun PhotosScreen(model: PhotosModel) {
       }
       groups.forEachIndexed { gi, group ->
         item(span = { GridItemSpan(maxLineSpan) }, key = "m" + group.optString("month")) {
-          SectionLabel(group.optString("label"), Modifier.padding(top = if (gi == 0) 6.dp else 26.dp, bottom = 10.dp))
+          SectionLabel(group.optString("label"), Modifier.padding(top = 28.dp, bottom = 8.dp))
         }
         items(objects(group.optJSONArray("items")?.toString()), key = { it.optString("container") + "/" + it.optString("id") }) { p ->
           val k = keyOf(p)
@@ -522,19 +531,11 @@ fun PhotosScreen(model: PhotosModel) {
       }
     }
     if (note.isNotEmpty()) {
-      Text(
-        note, fontSize = 14.sp, textAlign = TextAlign.Center,
-        modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(20.dp).shadow(8.dp, Pill.shape).clip(Pill.shape)
-          .background(MaterialTheme.colorScheme.surface).border(1.dp, Tokens.line, Pill.shape).clickable { note = "" }.padding(horizontal = 18.dp, vertical = 10.dp),
-      )
+      Toast(note, Modifier.align(Alignment.BottomCenter).safeDrawingPadding()) { note = "" }
       LaunchedEffect(note) { if (note != "Downloading…") { kotlinx.coroutines.delay(3500); note = "" } }
     }
     model.adding?.let { (done, total) ->
-      Text(
-        "Adding ${minOf(done + 1, total)} of $total…", fontSize = 14.sp,
-        modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(20.dp).shadow(8.dp, Pill.shape).clip(Pill.shape)
-          .background(MaterialTheme.colorScheme.surface).border(1.dp, Tokens.line, Pill.shape).padding(horizontal = 18.dp, vertical = 10.dp),
-      )
+      Toast("Adding ${minOf(done + 1, total)} of $total…", Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
     }
   }
   }
@@ -574,11 +575,11 @@ fun PhotosScreen(model: PhotosModel) {
   confirm?.let { p ->
     val what = if (isVideo(p)) "video" else "photo"
     WebSheet({ confirm = null }) {
-      Text("Delete this $what?", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp)
+      SheetTitle("Delete this $what?")
       Text("It is removed from all your devices. This can’t be undone.", color = Tokens.text2, modifier = Modifier.padding(top = 10.dp))
-      Row(Modifier.fillMaxWidth().padding(top = 22.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Btn("Cancel", { confirm = null }, Modifier.weight(1f), lg = true)
-        Btn("Delete", { confirm = null; open = null; scope.launch { model.destroy(p); model.load() } }, Modifier.weight(1f), kind = BtnKind.Danger, lg = true)
+      ConfirmActions {
+        Btn("Delete", { confirm = null; open = null; scope.launch { model.destroy(p); model.load() } }, Modifier.fillMaxWidth(), kind = BtnKind.Danger, lg = true)
+        Btn("Cancel", { confirm = null }, Modifier.fillMaxWidth(), lg = true)
       }
     }
   }
@@ -652,10 +653,11 @@ private fun Viewer(
         }
       },
   ) {
-    val phone = maxWidth < 720.dp
+    val phone = maxWidth < 720.dp // swipe, no arrows over the photo
     Column(Modifier.fillMaxSize()) {
-      Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        IconBtn("close", onClose, tint = Color.White, description = "Close")
+      // On the page's 16 edges, each round button a full 48 to tap (12 apart).
+      Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        IconBtn("close", onClose, tint = Color.White, description = "Close", edge = Edge.Start)
         Text(whenLabel(p.optLong("taken")), color = Color.White.copy(alpha = 0.8f), fontSize = 15.sp, modifier = Modifier.weight(1f))
         if (p.has("deleted")) {
           Btn("Restore", onRestore)
@@ -664,7 +666,7 @@ private fun Viewer(
           IconBtn("info", onInfo, size = 20.dp, tint = Color.White, description = "Info")
           IconBtn("share", onShare, size = 20.dp, tint = Color.White, description = "Share")
           IconBtn("download", onDownload, size = 20.dp, tint = Color.White, description = "Download")
-          IconBtn("trash", onDelete, size = 20.dp, tint = Color.White, description = "Delete")
+          IconBtn("trash", onDelete, size = 20.dp, tint = Color.White, description = "Delete", edge = Edge.End)
         }
       }
       // A long press: what the bar offers, as a menu by the finger.
