@@ -733,7 +733,7 @@ struct PhotosSidebar: View {
                     Ico(p.2, size: SidebarMetrics.glyph).foregroundStyle(Look.text2)
                 } trailing: {
                     // No count by Recently deleted: its name needs the room (the toolbar shows it).
-                    Text(p.3 > 0 && p.0 != "trash" ? "\(p.3)" : "")
+                    if p.3 > 0 && p.0 != "trash" { SidebarCount(p.3) }
                 } action: { model.show(p.0); closePeek() }
             }
             Spacer()
