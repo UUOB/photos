@@ -9,6 +9,10 @@ description = "Photos' window on Linux: GTK 4 and Libadwaita (Relm4), on Photos'
 name = "uuob-photos"
 path = "src/main.rs"
 
+[package.metadata.deb]
+# Videos play through GStreamer.
+recommends = "libgtk-4-media-gstreamer, gstreamer1.0-plugins-good, gstreamer1.0-libav"
+
 [dependencies]
 photos-core = { path = "../core" }
 uuob-client = { path = "../sdk/client" }

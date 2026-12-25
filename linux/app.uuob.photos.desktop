@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Photos
+Comment=Photos and videos, kept in your own UUOB
+Exec=uuob-photos
+Icon=app.uuob.photos
+Terminal=false
+Categories=Graphics;Photography;Viewer;
+Keywords=pictures;videos;gallery;
+StartupNotify=true
+StartupWMClass=app.uuob.photos
