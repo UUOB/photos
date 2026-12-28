@@ -553,7 +553,7 @@ fn style() {
          .picked-bar { margin: 22px; padding: 6px; border-radius: 999px; background: @popover_bg_color; box-shadow: 0 8px 24px rgba(0,0,0,0.25); }
          .picked-bar > label { margin: 0 6px 0 10px; font-weight: 600; }",
     );
-    gtk::style_context_add_provider_for_display(&gdk::Display::default().expect("display"), &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    gtk::style_context_add_provider_for_display(&gdk::Display::default().expect("display"), &css, uuob_kit_gtk::PRIORITY);
 }
 
 impl relm4::Component for Photos {
